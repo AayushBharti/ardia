@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::sync::Arc;
 mod indexed_url;
 use indexed_url::{IndexedUrl, clip, words_of};
+use indexmap::IndexSet;
 use memchr::memmem::Finder;
 
 use crate::Millis;
@@ -637,6 +638,7 @@ struct Segment<'c> {
     pick: Option<Ranked<'c>>,
     pick_cut: bool,
     folder: Option<(f64, &'c Candidate)>,
+    origins: IndexSet<&'c str>,
 }
 
 fn segment_of<'c>(q: &str, c: &'c Candidate) -> Option<(&'c str, Option<usize>, bool)> {
@@ -966,7 +968,9 @@ pub fn build_suggestions(
                         pick: None,
                         pick_cut: false,
                         folder: None,
+                        origins: IndexSet::new(),
                     });
+                    segment.origins.extend(c.origin.as_deref());
                     if completable && cut.is_none() && segment.folder.is_none_or(|(at, _)| s > at) {
                         segment.folder = Some((s, c));
                     }
@@ -1043,6 +1047,7 @@ pub fn build_suggestions(
     }
     let mut segment_cut = false;
     let mut segment_folder: Option<&Candidate> = None;
+    let mut segment_origins: IndexSet<&str> = IndexSet::new();
     if let Some((_, picked)) = segments
         .into_iter()
         .filter(|(_, segment)| segment.pick.is_some())
@@ -1055,6 +1060,7 @@ pub fn build_suggestions(
     {
         segment_cut = picked.pick_cut;
         segment_folder = picked.folder.map(|(_, c)| c);
+        segment_origins = picked.origins;
         inline = picked.pick;
     }
     let ranked: Vec<Ranked<'_>> = if use_heap {
@@ -1100,9 +1106,15 @@ pub fn build_suggestions(
         let saved = segment_cut
             .then(|| {
                 segment_folder.map(|c| c.url.to_string()).or_else(|| {
-                    let folder = url.strip_suffix('/')?;
-                    let row = index.visits_at.get(folder);
-                    row.or_else(|| index.marks_at.get(folder))
+                    let picked_origin = i.c.origin.as_deref()?;
+                    let folder_path = url.strip_suffix('/')?.strip_prefix(picked_origin)?;
+                    std::iter::once(picked_origin)
+                        .chain(segment_origins.iter().copied())
+                        .find_map(|origin| {
+                            let folder = format!("{origin}{folder_path}");
+                            let row = index.visits_at.get(folder.as_str());
+                            row.or_else(|| index.marks_at.get(folder.as_str()))
+                        })
                         .map(|saved| saved.url.to_string())
                 })
             })
@@ -2047,6 +2059,20 @@ mod tests {
             ("https://example.com/docs", "Docs", None, true, false)
         );
         assert_eq!(via_of(&result), Some(SuggestionVia::PathSegment));
+    }
+
+    #[test]
+    fn a_folder_bookmarked_behind_a_fragment_page_on_another_origin_opens_as_saved() {
+        let result = suggest_from(
+            "example.com/do",
+            vec![
+                saved("https://www.example.com/docs#overview", "Overview", None),
+                saved("http://example.com/docs/intro", "Intro", None),
+            ],
+            vec![saved("https://www.example.com/docs", "Docs", None)],
+        );
+        assert_eq!(result.completion, "cs/");
+        assert_eq!(first_url(&result), Some("https://www.example.com/docs"));
     }
 
     #[test]
