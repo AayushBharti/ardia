@@ -260,10 +260,6 @@ pub fn disposition(command: bool, shift: bool, middle: bool, sized: bool) -> Dis
     }
 }
 
-pub fn is_middle_button(button_number: isize) -> bool {
-    button_number == 4
-}
-
 pub fn popup_blocked(disposition: Disposition, user_initiated: bool) -> bool {
     !user_initiated && matches!(disposition, Disposition::Popup | Disposition::Foreground)
 }
@@ -428,6 +424,7 @@ mod mac {
 
     use super::super::{WebKitEvent, WebKitNavigation, WebKitSink, next_zoom};
     use super::*;
+    use crate::button::middle_pressed;
 
     const WATCHED: [&str; 9] = [
         "hasOnlySecureContent",
@@ -1615,10 +1612,6 @@ mod mac {
         } else {
             (unsafe { action.navigationType() }) == WKNavigationType::LinkActivated
         }
-    }
-
-    fn middle_pressed(action: &WKNavigationAction) -> bool {
-        is_middle_button(unsafe { action.buttonNumber() })
     }
 
     fn stored_override(profile: &str, host: &str) -> Option<f64> {
@@ -4047,24 +4040,9 @@ mod tests {
     }
 
     #[test]
-    fn scopes_are_absolute_and_tidy() {
-        let cwd = Path::new("/work/here");
-        assert_eq!(normalized_scope(None, cwd), "");
-        assert_eq!(normalized_scope(Some(""), cwd), "");
-        assert_eq!(normalized_scope(Some("/tmp/x/"), cwd), "/tmp/x");
-        assert_eq!(normalized_scope(Some("/tmp/./x/../y"), cwd), "/tmp/y");
-        assert_eq!(normalized_scope(Some("data"), cwd), "/work/here/data");
-        assert_eq!(private_base("incognito:w1@Default"), "Default");
-        assert_eq!(
-            private_base("incognito:w1@work"),
-            private_base("incognito:w2@work")
-        );
-        assert_eq!(private_base("incognito:w1@"), "");
-        assert_eq!(private_base("Default"), "Default");
-    }
-
-    #[test]
     fn webkit_reports_the_middle_button_as_four_and_the_right_button_as_two() {
+        use crate::button::is_middle_button;
+
         assert!(is_middle_button(4));
         assert!(!is_middle_button(0));
         assert!(!is_middle_button(1));
@@ -4083,6 +4061,23 @@ mod tests {
             disposition(false, false, is_middle_button(2), false),
             Disposition::Foreground
         );
+    }
+
+    #[test]
+    fn scopes_are_absolute_and_tidy() {
+        let cwd = Path::new("/work/here");
+        assert_eq!(normalized_scope(None, cwd), "");
+        assert_eq!(normalized_scope(Some(""), cwd), "");
+        assert_eq!(normalized_scope(Some("/tmp/x/"), cwd), "/tmp/x");
+        assert_eq!(normalized_scope(Some("/tmp/./x/../y"), cwd), "/tmp/y");
+        assert_eq!(normalized_scope(Some("data"), cwd), "/work/here/data");
+        assert_eq!(private_base("incognito:w1@Default"), "Default");
+        assert_eq!(
+            private_base("incognito:w1@work"),
+            private_base("incognito:w2@work")
+        );
+        assert_eq!(private_base("incognito:w1@"), "");
+        assert_eq!(private_base("Default"), "Default");
     }
 
     #[test]
