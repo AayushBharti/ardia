@@ -260,6 +260,10 @@ pub fn disposition(command: bool, shift: bool, middle: bool, sized: bool) -> Dis
     }
 }
 
+pub fn is_middle_button(button_number: isize) -> bool {
+    button_number == 4
+}
+
 pub fn popup_blocked(disposition: Disposition, user_initiated: bool) -> bool {
     !user_initiated && matches!(disposition, Disposition::Popup | Disposition::Foreground)
 }
@@ -1205,7 +1209,7 @@ mod mac {
                 && matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
             {
                 let flags = unsafe { action.modifierFlags() };
-                let middle = unsafe { action.buttonNumber() } == 2;
+                let middle = middle_pressed(action);
                 if flags.contains(NSEventModifierFlags::Command) || middle {
                     self.emit(WebKitEvent::OpenUrl {
                         url: text,
@@ -1235,7 +1239,7 @@ mod mac {
             let chosen = disposition(
                 flags.contains(NSEventModifierFlags::Command),
                 flags.contains(NSEventModifierFlags::Shift),
-                unsafe { action.buttonNumber() } == 2,
+                middle_pressed(action),
                 sized,
             );
             let url = unsafe { action.request() }
@@ -1287,7 +1291,7 @@ mod mac {
             let chosen = disposition(
                 flags.contains(NSEventModifierFlags::Command),
                 flags.contains(NSEventModifierFlags::Shift),
-                unsafe { action.buttonNumber() } == 2,
+                middle_pressed(action),
                 sized,
             );
             let url = unsafe { action.request() }
@@ -1611,6 +1615,10 @@ mod mac {
         } else {
             (unsafe { action.navigationType() }) == WKNavigationType::LinkActivated
         }
+    }
+
+    fn middle_pressed(action: &WKNavigationAction) -> bool {
+        is_middle_button(unsafe { action.buttonNumber() })
     }
 
     fn stored_override(profile: &str, host: &str) -> Option<f64> {
@@ -4053,6 +4061,28 @@ mod tests {
         );
         assert_eq!(private_base("incognito:w1@"), "");
         assert_eq!(private_base("Default"), "Default");
+    }
+
+    #[test]
+    fn webkit_reports_the_middle_button_as_four_and_the_right_button_as_two() {
+        assert!(is_middle_button(4));
+        assert!(!is_middle_button(0));
+        assert!(!is_middle_button(1));
+        assert!(!is_middle_button(2));
+        assert!(!is_middle_button(8));
+        assert!(!is_middle_button(16));
+        assert_eq!(
+            disposition(false, false, is_middle_button(4), false),
+            Disposition::Background
+        );
+        assert_eq!(
+            disposition(false, true, is_middle_button(4), false),
+            Disposition::Foreground
+        );
+        assert_eq!(
+            disposition(false, false, is_middle_button(2), false),
+            Disposition::Foreground
+        );
     }
 
     #[test]
