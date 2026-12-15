@@ -302,6 +302,10 @@ pub fn paging(window: &str) -> bool {
     PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::moving))
 }
 
+pub fn any_paging() -> bool {
+    PAGERS.with(|pagers| pagers.borrow().values().any(Pager::moving))
+}
+
 pub fn active(window: &str) -> bool {
     PAGERS.with(|pagers| {
         pagers
@@ -336,6 +340,22 @@ mod tests {
         let late = start + Duration::from_secs(1);
         assert_eq!(pager.position(late), 0.0);
         assert_eq!(pager.sync(&first, Some(0), late), 0.0);
+    }
+
+    #[test]
+    fn any_paging_is_true_while_a_window_slides_and_false_once_it_rests() {
+        let now = crate::sidebar::motion_clock::now();
+        let (first, second) = (ProfileId::new("a"), ProfileId::new("b"));
+        assert!(!any_paging());
+        with_pager("any-paging", |pager| {
+            pager.sync(&first, Some(0), now);
+            pager.follow(&second, 1, now, true);
+        });
+        assert!(any_paging());
+        with_pager("any-paging", |pager| {
+            pager.position(now + Duration::from_secs(1))
+        });
+        assert!(!any_paging());
     }
 
     #[test]
