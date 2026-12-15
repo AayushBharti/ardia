@@ -54,6 +54,10 @@ mod tests {
             motion_clock::advance(Duration::from_secs(2));
             with_pager(WINDOW, |pager| pager.position(motion_clock::now()));
         }
+
+        fn runs_out_in_a_window_that_draws_no_frame(&self) {
+            motion_clock::advance(Duration::from_secs(2));
+        }
     }
 
     impl Drop for Slide {
@@ -225,6 +229,22 @@ mod tests {
         cold.pass(Duration::from_secs(2));
         cold.until(
             "a slide stuck mid-motion held the blocker back for good",
+            |c| c.inherited(),
+        );
+    }
+
+    #[test]
+    fn a_slide_that_ran_out_in_a_window_that_draws_no_frame_does_not_hold_the_blocker_back() {
+        let cold = ColdProfile::new();
+        let slide = Slide::begin();
+        cold.finishes_loading();
+        cold.run_for(Duration::from_millis(100));
+        assert_eq!(cold.hidden_windows(), 0, "waiting for the slide to rest");
+
+        slide.runs_out_in_a_window_that_draws_no_frame();
+        cold.pass(Duration::from_millis(40));
+        cold.until(
+            "a window that stopped drawing mid-slide held the blocker back",
             |c| c.inherited(),
         );
     }
