@@ -1698,7 +1698,10 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
                         view,
                         "ext-options-open",
                         "Open",
-                        panes::open_page_in_profile(profile, url.clone()),
+                        match crate::settings::SettingsDestination::extension_options(&ext.id) {
+                            Some(destination) => Msg::SettingsTo(destination),
+                            None => panes::open_page_in_profile(profile, url.clone()),
+                        },
                     ),
                 ))
                 .into_any_element(),
@@ -3202,7 +3205,7 @@ const SEARCH_FIELD_NAMES: [&str; 4] = [
     "Name",
     "Shortcut",
     "URL with %s in place of the query",
-    "Brand colour (optional)",
+    "Brand color (optional)",
 ];
 
 fn name_search_fields(view: &SettingsWindowView, cx: &mut Context<SettingsWindowView>) {

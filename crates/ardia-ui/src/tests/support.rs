@@ -215,8 +215,32 @@ impl Browser {
         self.state().view_tabs(self.window.as_str(), None).len()
     }
 
+    pub fn open_history_by_keyboard(&self, cx: &mut TestAppContext) {
+        let keys = if ardia_state::shortcuts::Platform::current().is_mac() {
+            "cmd-y"
+        } else {
+            "cmd-h"
+        };
+        self.keys(cx, keys);
+    }
+
     pub fn keys(&self, cx: &mut TestAppContext, keys: &str) {
         cx.simulate_keystrokes(self.handle.into(), &chord(keys));
+        cx.run_until_parked();
+    }
+
+    pub fn run(&self, cx: &mut TestAppContext, command: &'static str) {
+        self.handle
+            .update(cx, |_, window, cx| {
+                window.dispatch_action(
+                    Box::new(crate::keybindings::RunCommand {
+                        id: command.into(),
+                        shortcut_modifiers: None,
+                    }),
+                    cx,
+                )
+            })
+            .expect("the window is open");
         cx.run_until_parked();
     }
 
@@ -792,7 +816,11 @@ pub fn rebuilds_per_frame(browser: &Browser, cx: &mut TestAppContext, frames: us
     (0..frames)
         .map(|_| {
             let before = crate::sidebar::tab_row::rows_built();
-            std::thread::sleep(FRAME);
+            if crate::sidebar::motion_clock::stepped() {
+                crate::sidebar::motion_clock::advance(FRAME);
+            } else {
+                std::thread::sleep(FRAME);
+            }
             cx.executor().advance_clock(FRAME);
             cx.update_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx);

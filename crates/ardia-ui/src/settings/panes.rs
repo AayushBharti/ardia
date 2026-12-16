@@ -27,7 +27,7 @@ use crate::primitives::virtual_list::{VirtualItem, virtual_list};
 use crate::settings::SettingsWindowView;
 use crate::settings::memo::{Listed, Memos, Same, SameArc, group_piece, wrapped};
 use crate::settings::rows::{self, Act, Control, Custom, Pane, Row, rows_for};
-use crate::settings::shortcut_rows::{command_rows, expanded_rows};
+use crate::settings::shortcut_rows::{command_rows, expanded_rows, menu_anchor};
 
 mod shortcut_names;
 
@@ -258,10 +258,10 @@ pub fn memory_saver_level(settings: &Settings) -> &'static str {
     if !settings.memory_saver {
         return "off";
     }
-    let unload = if settings.memory_saver_mode == MemorySaverMode::Maximum {
-        UnloadProfilesAfter::FifteenMinutes
-    } else {
-        UnloadProfilesAfter::Never
+    let unload = match settings.memory_saver_mode {
+        MemorySaverMode::Moderate => UnloadProfilesAfter::OneHour,
+        MemorySaverMode::Balanced => UnloadProfilesAfter::FifteenMinutes,
+        MemorySaverMode::Maximum => UnloadProfilesAfter::FiveMinutes,
     };
     if !settings.load_profiles_when_opened || settings.unload_profiles_after != unload {
         return "custom";
@@ -276,8 +276,9 @@ pub fn memory_saver_level(settings: &Settings) -> &'static str {
 pub fn memory_saver_patch(level: &str) -> Option<SettingsPatch> {
     let unload = match level {
         "off" => return Some(SettingsPatch::new().set("memorySaver", false)),
-        "moderate" | "balanced" => "never",
-        "maximum" => "15m",
+        "moderate" => "1h",
+        "balanced" => "15m",
+        "maximum" => "5m",
         _ => return None,
     };
     Some(
@@ -577,6 +578,21 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
                     ),
                     ("keys", &keys),
                 ],
+            ))
+        }
+        "appearance.minimalismMode" => {
+            let platform = Platform::current();
+            let keys = view
+                .state
+                .shortcut_map(platform)
+                .primary("toggleMinimalism")
+                .map(|shortcut| {
+                    crate::i18n::tf(" {keys} toggles it.", &[("keys", &shortcut.format(platform))])
+                })
+                .unwrap_or_default();
+            Some(crate::i18n::tf(
+                "Just tabs and the page, no toolbar.{keys}",
+                &[("keys", &keys)],
             ))
         }
         "advanced.programControl" => view.host.program_control_note(),
@@ -1146,7 +1162,10 @@ fn setting_popup(
     key: &'static str,
     options: rows::Options,
 ) -> AnyElement {
-    let current = text_value(&view.state.settings, key);
+    let current = match key {
+        "addressBarAction" => rows::address_bar_choice(&view.state.settings).0.to_owned(),
+        _ => text_value(&view.state.settings, key),
+    };
     static_choice_popup(view, row, &current, options, 120., false, move |value| {
         vec![set(key, value.to_owned())]
     })
@@ -1724,9 +1743,9 @@ fn tab_strip_mode(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
 }
 
 pub const CONTAINER_INDICATORS: [(&str, &str, &str); 3] = [
-    ("tint", "Tint", "The tab takes on the container colour."),
-    ("lines", "Lines", "A coloured line marks the tab."),
-    ("glossy", "Glossy", "A colour sheen fades down the tab."),
+    ("tint", "Tint", "The tab takes on the container color."),
+    ("lines", "Lines", "A colored line marks the tab."),
+    ("glossy", "Glossy", "A color sheen fades down the tab."),
 ];
 
 fn tab_indicator(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
@@ -1794,7 +1813,7 @@ fn command_bar_placement(view: &SettingsWindowView, row: &'static Row) -> AnyEle
                     .text_center()
                     .text_size(px(crate::primitives::tokens::type_size::caption()))
                     .text_color(p.text_tertiary)
-                    .child(crate::i18n::t("Minimalism mode hides the address, so ⌘L opens in the center while it’s on.")),
+                    .child(rows::shown_keys("Minimalism mode hides the address, so ⌘L opens in the center while it’s on.")),
             )
         })
         .into_any_element()
@@ -2232,7 +2251,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
     let paths = menu_paths();
     let mut listed: Vec<ListedShortcut> = command_rows()
         .filter(|(_, id, _)| {
-            paths.contains_key(id.as_ref()) || (paths.is_empty() && !id.starts_with("std:"))
+            paths.contains_key(menu_anchor(id)) || (paths.is_empty() && !id.starts_with("std:"))
         })
         .chain(expanded_rows(&view.state))
         .map(|(position, id, title)| {
@@ -2246,7 +2265,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
         .iter()
         .map(|(_, id, title, primary, shown)| {
             let path = paths
-                .get(menu_path_id(id))
+                .get(menu_path_id(menu_anchor(id)))
                 .cloned()
                 .unwrap_or_else(|| fallback_path(id));
             let conflicts = listed
@@ -2727,11 +2746,15 @@ fn plugin_list(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                         ),
                 )
                 .child(
-                    PushButton::new("plugins-show-folder", "Show in Finder", &p)
-                        .disabled(view.host.plugin_folder().is_none())
-                        .on_click(view.emit.click(Msg::Command(SharedString::new_static(
-                            "settings:showPluginsFolder",
-                        )))),
+                    PushButton::new(
+                        "plugins-show-folder",
+                        crate::platform_copy::SHOW_IN_FILE_MANAGER,
+                        &p,
+                    )
+                    .disabled(view.host.plugin_folder().is_none())
+                    .on_click(view.emit.click(Msg::Command(
+                        SharedString::new_static("settings:showPluginsFolder"),
+                    ))),
                 ),
         )
         .child(group(&p, rows))
@@ -2768,7 +2791,7 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
         .children(view.app_icons().iter().map(|choice| {
             let selected = current.as_deref() == Some(choice.id.as_str());
             let label = SharedString::from(if choice.flat {
-                format!("{}, flat", choice.name)
+                format!("{}, painted", choice.name)
             } else {
                 choice.name.clone()
             });
@@ -3891,7 +3914,7 @@ fn resolve_key_hits(view: &SettingsWindowView) -> Vec<KeyHit> {
             let mut path = vec!["Shortcuts".to_owned()];
             path.extend(
                 paths
-                    .get(menu_path_id(&id))
+                    .get(menu_path_id(menu_anchor(&id)))
                     .cloned()
                     .unwrap_or_else(|| fallback_path(&id)),
             );
