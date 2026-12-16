@@ -334,15 +334,8 @@ fn pinned_folder_beside_shown(
         .iter()
         .map(|url| browser.new_tab(cx, url))
         .collect();
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: members.clone(),
-            name: "Folder".into(),
-            pinned: true,
-        },
-    );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.group_tabs(cx, members.clone(), "Folder", true);
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let folder = browser
@@ -389,11 +382,11 @@ fn a_link_dropped_in_a_nested_folder_joins_the_inner_folder(cx: &mut TestAppCont
     let (browser, first, _, folder) = pinned_folder_beside_shown(cx);
     browser.act(
         cx,
-        Action::NewNestedGroup {
+        ardia_state::Action::NewNestedGroup {
             parent: folder.clone(),
         },
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let state = browser.state();
@@ -441,13 +434,7 @@ fn a_link_released_over_the_divider_or_header_forgets_the_row_it_crossed(cx: &mu
         ("sidebar-header", true),
     ] {
         let (browser, first, _) = pinned_beside_shown(cx, TabPin::Row);
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("minimalismMode", minimal),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("minimalismMode", minimal));
         browser.redraw(cx);
         browser.settle_rows(cx);
         let before = browser.tab_count();
@@ -483,21 +470,9 @@ fn links_dropped_on_the_genius_strip_without_an_insert_spot_land_in_order_after_
     for pinned in [false, true] {
         let (browser, first) = two_tabs_first_shown(cx);
         if pinned {
-            browser.act(
-                cx,
-                Action::PinTabs {
-                    tabs: vec![first.clone()],
-                    pin: Some(TabPin::Row),
-                },
-            );
+            browser.pin_tabs(cx, vec![first.clone()], Some(TabPin::Row));
         }
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("tabStripMode", "genius"),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("tabStripMode", "genius"));
         browser.keys(cx, "shift-cmd-s");
         browser.redraw(cx);
         let strip = browser.bounds(cx, "tab-strip").expect("the tab strip");
