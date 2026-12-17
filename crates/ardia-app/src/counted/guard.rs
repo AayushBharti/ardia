@@ -122,11 +122,11 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("plugins/official/fetch.rs download thread", "no-telemetry"),
     (
-        "plugins/v3/image_loader.rs close_image_pass executor",
+        "plugins/v3/image_loader.rs custom_source executor",
         "no-telemetry",
     ),
     (
-        "plugins/v3/image_loader.rs custom_source executor",
+        "plugins/v3/image_loader/cache.rs close_image_pass executor",
         "no-telemetry",
     ),
     ("plugins/v3/mod.rs watch_theme executor", "no-telemetry"),

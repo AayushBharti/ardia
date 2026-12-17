@@ -1,14 +1,14 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ardia_shell::materialize::{ImageKind, ImageLoader, MAX_LOCAL_IMAGE_BYTES};
 use futures::AsyncReadExt as _;
 use gpui::{
-    App, Asset, Global, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage, SharedUri,
+    App, Asset, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage, SharedUri,
     SvgRenderer, Window,
 };
 use http_client::AsyncBody;
@@ -16,6 +16,10 @@ use parking_lot::Mutex;
 
 use super::host::PluginCtx;
 use crate::shell::{ImageFetchLimiter, MAX_GPUI_IMAGE_BYTES, check_decoded_image_dimensions};
+
+mod cache;
+
+use cache::{CachedPluginImages, RecordOutcome, close_image_pass};
 
 pub const MAX_PLUGIN_IMAGE_DECODED_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_PLUGIN_IMAGE_SVG_BYTES: usize = 1024 * 1024;
@@ -244,187 +248,6 @@ impl Eq for PluginImageSource {}
 impl Hash for PluginImageSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.key().hash(state);
-    }
-}
-
-type DrawPass = (u64, u64);
-
-struct CachedEntry {
-    seq: u64,
-    last_used: Instant,
-    drawn: DrawPass,
-    handle: PluginImageSource,
-}
-
-enum RecordOutcome {
-    Accepted(Vec<PluginImageSource>),
-    Full,
-}
-
-#[derive(Default)]
-struct OwnerImageCache {
-    next_seq: u64,
-    order: BTreeMap<u64, PluginImageKey>,
-    entries: HashMap<PluginImageKey, CachedEntry>,
-    refused_this_pass: bool,
-    pending_retry: Option<u64>,
-}
-
-impl OwnerImageCache {
-    fn record(
-        &mut self,
-        source: &PluginImageSource,
-        cap: usize,
-        now: Instant,
-        min_age: Duration,
-        drawn: DrawPass,
-    ) -> RecordOutcome {
-        let key = source.key();
-        let seq = self.next_seq;
-        self.next_seq = self.next_seq.wrapping_add(1);
-        if let Some(entry) = self.entries.get_mut(&key) {
-            self.order.remove(&entry.seq);
-            entry.seq = seq;
-            entry.last_used = now;
-            entry.drawn = drawn;
-            self.order.insert(seq, key);
-            return RecordOutcome::Accepted(Vec::new());
-        }
-        let mut evicted = Vec::new();
-        while self.entries.len() >= cap {
-            let oldest_stale = self
-                .order
-                .first_key_value()
-                .and_then(|(_, oldest_key)| self.entries.get(oldest_key))
-                .is_some_and(|entry| now.saturating_duration_since(entry.last_used) >= min_age);
-            if !oldest_stale {
-                self.refused_this_pass = true;
-                return RecordOutcome::Full;
-            }
-            let Some((_, oldest_key)) = self.order.pop_first() else {
-                break;
-            };
-            if let Some(removed) = self.entries.remove(&oldest_key) {
-                evicted.push(removed.handle);
-            }
-        }
-        self.order.insert(seq, key.clone());
-        self.entries.insert(
-            key,
-            CachedEntry {
-                seq,
-                last_used: now,
-                drawn,
-                handle: source.removal_handle(),
-            },
-        );
-        RecordOutcome::Accepted(evicted)
-    }
-
-    fn retry_after_pass(
-        &mut self,
-        pass: u64,
-        idle_windows: &HashSet<u64>,
-        now: Instant,
-        min_age: Duration,
-    ) -> Option<Duration> {
-        if !std::mem::take(&mut self.refused_this_pass) || self.pending_retry.is_some() {
-            return None;
-        }
-        let oldest = self
-            .order
-            .first_key_value()
-            .and_then(|(_, oldest_key)| self.entries.get(oldest_key))?;
-        let (window, drawn_pass) = oldest.drawn;
-        if drawn_pass >= pass || idle_windows.contains(&window) {
-            return None;
-        }
-        let wait = min_age.saturating_sub(now.saturating_duration_since(oldest.last_used));
-        self.pending_retry = Some(pass);
-        Some(wait)
-    }
-
-    fn retry_due(&mut self, pass: u64) -> bool {
-        if self.pending_retry != Some(pass) {
-            return false;
-        }
-        self.pending_retry = None;
-        true
-    }
-
-    fn drain_sources(self) -> Vec<PluginImageSource> {
-        self.entries
-            .into_values()
-            .map(|entry| entry.handle)
-            .collect()
-    }
-}
-
-#[derive(Default)]
-struct CachedPluginImages {
-    by_owner: HashMap<String, OwnerImageCache>,
-    pass: u64,
-    pass_windows: HashSet<u64>,
-}
-
-impl Global for CachedPluginImages {}
-
-impl CachedPluginImages {
-    fn register(
-        &mut self,
-        owner: &str,
-        source: &PluginImageSource,
-        now: Instant,
-        window: u64,
-    ) -> RecordOutcome {
-        self.pass_windows.insert(window);
-        let drawn = (window, self.pass);
-        self.by_owner.entry(owner.to_owned()).or_default().record(
-            source,
-            MAX_CACHED_IMAGES_PER_OWNER,
-            now,
-            MIN_IMAGE_EVICT_AGE,
-            drawn,
-        )
-    }
-}
-
-fn close_image_pass(cx: &mut App) {
-    let open_windows = cx.windows();
-    let now = cx.background_executor().now();
-    let images = cx.default_global::<CachedPluginImages>();
-    let pass = images.pass;
-    images.pass += 1;
-    let drew = std::mem::take(&mut images.pass_windows);
-    let idle_windows: HashSet<u64> = open_windows
-        .iter()
-        .map(|handle| handle.window_id().as_u64())
-        .filter(|window| !drew.contains(window))
-        .collect();
-    let retries: Vec<_> = images
-        .by_owner
-        .iter_mut()
-        .filter_map(|(owner, cache)| {
-            cache
-                .retry_after_pass(pass, &idle_windows, now, MIN_IMAGE_EVICT_AGE)
-                .map(|wait| (owner.clone(), wait))
-        })
-        .collect();
-    for (owner, wait) in retries {
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(wait).await;
-            cx.update(|cx| {
-                let due = cx
-                    .default_global::<CachedPluginImages>()
-                    .by_owner
-                    .get_mut(&owner)
-                    .is_some_and(|cache| cache.retry_due(pass));
-                if due {
-                    cx.refresh_windows();
-                }
-            });
-        })
-        .detach();
     }
 }
 
@@ -658,7 +481,9 @@ pub(super) fn plugin_image_loader(
 
 #[cfg(test)]
 mod tests {
+    use super::cache::OwnerImageCache;
     use super::*;
+    use std::time::Instant;
 
     fn sample_png(width: u32, height: u32) -> Vec<u8> {
         let mut out = Vec::new();
