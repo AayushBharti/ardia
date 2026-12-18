@@ -3381,11 +3381,28 @@ function moduleSubfileCandidates(filePath, name) {
   return [join(prefix, `${name}.rs`), join(prefix, `${name}/mod.rs`)];
 }
 
+function moduleParentCandidates(filePath) {
+  const normalized = filePath.replaceAll("\\", "/");
+  const slash = normalized.lastIndexOf("/");
+  if (slash === -1) return [];
+  const dir = normalized.slice(0, slash);
+  const base = normalized.slice(slash + 1);
+  if (base === "mod.rs") {
+    const parentSlash = dir.lastIndexOf("/");
+    if (parentSlash === -1) return [];
+    const parentDir = dir.slice(0, parentSlash);
+    const modName = dir.slice(parentSlash + 1);
+    return [[`${parentDir}/mod.rs`, modName], [`${parentDir}/lib.rs`, modName], [`${parentDir}.rs`, modName]];
+  }
+  const modName = base.replace(/\.rs$/, "");
+  return [[`${dir}.rs`, modName], [`${dir}/mod.rs`, modName]];
+}
+
 function collectModuleBodies(entryPath, entryCode, files) {
   const fns = fnBodies(entryCode);
   if (!files) return fns;
   const visited = new Set([entryPath.replaceAll("\\", "/")]);
-  const queue = [[entryPath, entryCode]];
+  const queue = [[entryPath.replaceAll("\\", "/"), entryCode]];
   while (queue.length) {
     const [currentPath, currentCode] = queue.shift();
     for (const match of currentCode.matchAll(/\bmod\s+(\w+)\s*;/g)) {
@@ -3395,6 +3412,16 @@ function collectModuleBodies(entryPath, entryCode, files) {
         const subCode = maskLiterals(withoutComments(files.get(candidate)));
         fns.push(...fnBodies(subCode));
         queue.push([candidate, subCode]);
+      }
+    }
+    if (/\bsuper::/.test(currentCode)) {
+      for (const [parentPath, modName] of moduleParentCandidates(currentPath)) {
+        if (visited.has(parentPath) || !files.has(parentPath)) continue;
+        const parentCode = maskLiterals(withoutComments(files.get(parentPath)));
+        if (!new RegExp(`\\bmod\\s+${modName}\\s*;`).test(parentCode)) continue;
+        visited.add(parentPath);
+        fns.push(...fnBodies(parentCode));
+        queue.push([parentPath, parentCode]);
       }
     }
   }
@@ -3462,6 +3489,16 @@ test("the activation LaunchServices rule follows observers into helpers and igno
     ["mac/order.rs", "pub(super) fn placements() {}\nfn unrelated() {\n    unsafe { msg_send![workspace, frontmostApplication] }\n}\n"],
   ]);
   assert.deepEqual(launchServicesOnActivation("mac/mod.rs", multiUnrelated.get("mac/mod.rs"), multiUnrelated), []);
+  const parentFacade = new Map([
+    ["pip_activation.rs", "mod macos;\nfn browser_to_focus() {\n    unsafe { msg_send![defaults, initWithSuiteName: name] };\n}\nfn unrelated_facade() {\n    unsafe { msg_send![workspace, frontmostApplication] };\n}\n"],
+    ["pip_activation/macos.rs", "use super::browser_to_focus;\n" + own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active() {\n    browser_to_focus();\n}\n"],
+  ]);
+  assert.deepEqual(launchServicesOnActivation("pip_activation/macos.rs", parentFacade.get("pip_activation/macos.rs"), parentFacade), ["pip_activation/macos.rs: became_active reaches browser_to_focus"]);
+  const parentFacadeClean = new Map([
+    ["pip_activation.rs", "mod macos;\nfn browser_to_focus() {}\nfn unrelated_facade() {\n    unsafe { msg_send![workspace, frontmostApplication] };\n}\n"],
+    ["pip_activation/macos.rs", "use super::browser_to_focus;\n" + own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active() {\n    browser_to_focus();\n}\n"],
+  ]);
+  assert.deepEqual(launchServicesOnActivation("pip_activation/macos.rs", parentFacadeClean.get("pip_activation/macos.rs"), parentFacadeClean), []);
 });
 
 function rawViewportDockCalls(source) {
