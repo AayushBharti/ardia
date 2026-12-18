@@ -3429,7 +3429,7 @@ function launchServicesOnActivation(path, source, files = null) {
   return [...new Set(found)];
 }
 
-const readsOnlyWhenPipHandsFocusBack = ["crates/ardia-app/src/pip_activation.rs: became_active reaches gives_focus_back"];
+const readsOnlyWhenPipHandsFocusBack = ["crates/ardia-app/src/pip_activation/macos.rs: became_active reaches gives_focus_back"];
 
 test("app activation observers never read LaunchServices or cfprefsd on the main thread", () => {
   const files = new Map([app, webkit, ui].flatMap((dir) => rust(dir)).map((path) => [path.replaceAll("\\", "/"), production(read(path))]));
